@@ -22,4 +22,4 @@ Use Forget server in FolderPort to delete your saved connection and credentials 
 
 ## Contact
 
-For privacy questions, use the developer support email on FolderPort’s Google Play listing.
+FolderPort is maintained by yasithbuddhima. For privacy questions, use the developer support email on FolderPort’s Google Play listing.
