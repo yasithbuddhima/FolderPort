@@ -8,17 +8,17 @@ FolderPort saves the server address, port, username, authentication details, tru
 
 ## Information sent to your server
 
-FolderPort connects directly to the SFTP server you configure over SSH. Your server receives the connection, the username, authentication messages, and requests for the folders or files you choose to access. With password authentication, the server receives your password through the encrypted SSH connection. The server operator may log IP addresses, logins, or file requests according to its own policies.
+FolderPort connects directly to the SFTP server you configure over SSH. Your server receives the connection, the username, authentication messages, requests for the folders or files you access, and the files you choose to upload. With password authentication, the server receives your password through the encrypted SSH connection. The server operator may log IP addresses, logins, or file requests according to its own policies.
 
 FolderPort has no developer-operated server, advertising, or analytics. The developer does not receive your connection settings, credentials, browsing activity, or files through the app.
 
-## Opening and sharing files
+## Opening, saving, sharing, and uploading files
 
-FolderPort stores a temporary copy of a file in its Android cache when you open or export it. When you choose an Android viewer or share target, that app can receive a copy and handle it under its own privacy policy.
+FolderPort stores a temporary copy of a file in its Android cache when you open, save, or share it. When you save a copy, FolderPort writes it to the location you select in Android. When you select files to upload, FolderPort reads only those files and stages temporary copies in its Android cache for the transfer. When you choose an Android viewer or share target, that app can receive a copy and handle it under its own privacy policy.
 
 ## Retention and deletion
 
-Use Forget server in FolderPort to delete your saved connection and credentials from this device. To remove downloaded temporary copies, clear FolderPort’s cache in Android Settings. Uninstalling FolderPort removes its app data. Files already exported to other apps and activity recorded by your server are managed by those apps and the server operator.
+Use Forget server in FolderPort to delete your saved connection and credentials from this device. To remove temporary copies, clear FolderPort’s cache in Android Settings. Uninstalling FolderPort removes its app data. Saved copies remain at the location you selected. Shared copies and files uploaded to your server are managed by their recipients and the server operator.
 
 ## Contact
 

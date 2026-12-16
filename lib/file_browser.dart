@@ -1,15 +1,19 @@
+import 'dart:io';
+
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'android_documents.dart';
 import 'privacy_policy.dart';
 import 'sftp_connection.dart';
 import 'theme.dart';
 
 enum _Sort { name, newest }
 enum _ServerAction { edit, refresh, hidden, privacy, forget }
-enum _FileAction { open, share }
+enum _FileAction { open, save, share }
 
 class FileBrowser extends StatefulWidget {
   const FileBrowser({
@@ -31,12 +35,13 @@ class FileBrowser extends StatefulWidget {
 
 class _FileBrowserState extends State<FileBrowser> {
   final _search = TextEditingController();
+  final _downloads = <String, ({File file, int size, int modified})>{};
   SftpConnection? _connection;
   List<SftpName> _entries = [];
   String? _path;
   String? _startingPath;
   String? _error;
-  String? _transferName;
+  String? _transferLabel;
   double? _progress;
   bool _busy = false;
   bool _grid = false;
@@ -121,6 +126,34 @@ class _FileBrowserState extends State<FileBrowser> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<File> _localFile(
+    SftpConnection connection,
+    String path,
+    String name,
+    SftpFileAttrs attrs,
+  ) async {
+    final size = attrs.size;
+    final modified = attrs.modifyTime;
+    final cached = _downloads[path];
+    if (cached != null && cached.size == size && cached.modified == modified) {
+      final local = await cached.file.stat();
+      if (local.type == FileSystemEntityType.file && local.size == size) {
+        return cached.file;
+      }
+    }
+    _downloads.remove(path);
+
+    if (mounted) _startTransfer('Downloading $name');
+    final file = await connection.download(path, name, (received) {
+      _updateProgress(received, size);
+    });
+    if (size != null && modified != null) {
+      _downloads[path] = (file: file, size: size, modified: modified);
+    }
+    if (mounted) setState(() => _transferLabel = null);
+    return file;
+  }
+
   Future<void> _actOnEntry(SftpName entry, _FileAction action) async {
     if (_busy || _path == null) return;
     final path = childPath(_path!, entry.filename);
@@ -129,60 +162,120 @@ class _FileBrowserState extends State<FileBrowser> {
       return;
     }
 
-    setState(() {
-      _busy = true;
-      _transferName = entry.filename;
-      _progress = null;
-    });
+    setState(() => _busy = true);
     String? directory;
     try {
       final connection = await _ensureConnection();
       if (!mounted) return;
-      final attrs = entry.attr.isSymbolicLink || entry.attr.type == null
-          ? await connection.stat(path)
-          : entry.attr;
+      final attrs = await connection.stat(path);
+      if (!mounted) return;
       if (attrs.isDirectory) {
         directory = path;
       } else {
         if (!attrs.isFile && attrs.type != null) {
           throw const SftpFailure('This entry cannot be opened as a file.');
         }
-        final total = attrs.size;
-        final file = await connection.download(path, entry.filename, (received) {
-          if (!mounted || total == null || total <= 0) return;
-          final progress = (received / total).clamp(0.0, 1.0).toDouble();
-          if (_progress == null || progress - _progress! >= 0.01) {
-            setState(() => _progress = progress);
-          }
-        });
+        final file = await _localFile(connection, path, entry.filename, attrs);
         if (!mounted) return;
 
-        if (action == _FileAction.share) {
-          final box = context.findRenderObject() as RenderBox;
-          await SharePlus.instance.share(ShareParams(
-            files: [XFile(file.path)],
-            sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
-          ));
-        } else {
-          final result = await OpenFilex.open(file.path);
-          if (mounted && result.type != ResultType.done) {
-            _showMessage('No viewer could open this file. Use Save or share from its menu.');
-          }
+        switch (action) {
+          case _FileAction.open:
+            final result = await OpenFilex.open(file.path);
+            if (mounted && result.type != ResultType.done) {
+              _showMessage('No viewer could open this file. You can save a copy from its menu.');
+            }
+          case _FileAction.save:
+            final saved = await saveLocalCopy(file);
+            if (mounted && saved) _showMessage('Saved a copy of “${entry.filename}”.');
+          case _FileAction.share:
+            final box = context.findRenderObject() as RenderBox;
+            await SharePlus.instance.share(ShareParams(
+              files: [XFile(file.path)],
+              sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+            ));
         }
       }
     } catch (error) {
       if (mounted) {
-        _showMessage(connectionMessage(error, 'Could not open this file. Try again.'));
+        final fallback = switch (action) {
+          _FileAction.open => 'Could not open this file. Try again.',
+          _FileAction.save => 'Could not save this file. Try again.',
+          _FileAction.share => 'Could not share this file. Try again.',
+        };
+        _showMessage(error is PlatformException && error.message != null
+            ? error.message!
+            : connectionMessage(error, fallback));
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _transferName = null;
-        });
-      }
+      if (mounted) _finishTransfer();
     }
     if (mounted && directory != null) await _load(directory);
+  }
+
+  void _startTransfer(String label) => setState(() {
+    _transferLabel = label;
+    _progress = null;
+  });
+
+  void _updateProgress(int bytes, int? size) {
+    if (!mounted || size == null || size <= 0) return;
+    final progress = (bytes / size).clamp(0.0, 1.0).toDouble();
+    if (_progress == null || progress - _progress! >= 0.01) {
+      setState(() => _progress = progress);
+    }
+  }
+
+  void _finishTransfer() => setState(() {
+    _busy = false;
+    _transferLabel = null;
+  });
+
+  Future<void> _uploadFiles() async {
+    final directory = _path;
+    if (_busy || directory == null) return;
+    setState(() => _busy = true);
+
+    UploadBatch? batch;
+    var uploaded = 0;
+    final failures = <String>[];
+    try {
+      batch = await UploadBatch.pick();
+      if (!mounted || batch == null) return;
+      for (final item in batch.files) {
+        if (!mounted) return;
+        _startTransfer('Uploading ${item.name}');
+        try {
+          final connection = await _ensureConnection();
+          if (!mounted) return;
+          final size = await item.file.length();
+          await connection.upload(directory, item.name, item.file, (sent) {
+            _updateProgress(sent, size);
+          });
+          uploaded++;
+        } catch (error) {
+          failures.add(connectionMessage(error, 'Could not upload “${item.name}”. Check your write access.'));
+        }
+      }
+    } on PlatformException catch (error) {
+      if (mounted) _showMessage(error.message ?? 'Could not select files.');
+      return;
+    } finally {
+      await batch?.dispose();
+      if (mounted) _finishTransfer();
+    }
+
+    if (!mounted) return;
+    if (uploaded > 0) await _load(directory);
+    if (!mounted) return;
+
+    final count = uploaded == 1 ? '1 file uploaded.' : '$uploaded files uploaded.';
+    if (failures.isEmpty) {
+      _showMessage(count);
+    } else if (batch!.files.length == 1) {
+      _showMessage(failures.single);
+    } else {
+      _showMessage('$count ${failures.length} could not be uploaded. ${failures.first}');
+    }
   }
 
   Future<void> _serverAction(_ServerAction action) async {
@@ -314,6 +407,11 @@ class _FileBrowserState extends State<FileBrowser> {
                             '${entries.length} ${entries.length == 1 ? 'item' : 'items'}',
                             style: const TextStyle(color: muted),
                           )),
+                          TextButton.icon(
+                            onPressed: _busy ? null : _uploadFiles,
+                            icon: const Icon(Icons.file_upload_outlined, size: 20),
+                            label: const Text('Upload'),
+                          ),
                           PopupMenuButton<_Sort>(
                             tooltip: 'Sort files',
                             initialValue: _sort,
@@ -333,13 +431,13 @@ class _FileBrowserState extends State<FileBrowser> {
                       ),
                     ),
                   ],
-                  if (_transferName != null)
+                  if (_transferLabel != null)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(22, 3, 22, 10),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Downloading $_transferName', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          Text(_transferLabel!, maxLines: 1, overflow: TextOverflow.ellipsis),
                           const SizedBox(height: 8),
                           LinearProgressIndicator(value: _progress),
                         ],
@@ -507,7 +605,8 @@ class _FileBrowserState extends State<FileBrowser> {
       onSelected: (action) => _actOnEntry(entry, action),
       itemBuilder: (_) => const [
         PopupMenuItem(value: _FileAction.open, child: Text('Open')),
-        PopupMenuItem(value: _FileAction.share, child: Text('Save or share')),
+        PopupMenuItem(value: _FileAction.save, child: Text('Save a copy')),
+        PopupMenuItem(value: _FileAction.share, child: Text('Share')),
       ],
     );
     if (!grid) {
