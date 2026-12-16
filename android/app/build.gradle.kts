@@ -19,7 +19,7 @@ if (uploadKeyFile.isFile) {
 }
 
 android {
-    namespace = "app.sftpfiles.mobile"
+    namespace = "dev.yasithbuddhima.folderport"
     compileSdk = maxOf(36, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
@@ -33,7 +33,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.sftpfiles.mobile"
+        applicationId = "dev.yasithbuddhima.folderport"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

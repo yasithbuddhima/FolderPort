@@ -1,6 +1,6 @@
 # FolderPort
 
-FolderPort is a dark Android file browser for your SFTP server. Set up a server with a password or SSH private key, then launch the app to go straight to your starting folder. Browse in list or grid view, filter by name, open files in an Android viewer, and export copies through the share sheet.
+FolderPort is a dark Android file browser for your SFTP server. Set up a server with a password or SSH private key, then launch the app to go straight to your starting folder. Browse in list or grid view, filter by name, and open files in an Android viewer. Use **Save a copy** to download to an Android folder, **Share** to send a copy to another app, or **Upload** to add files to the remote folder you’re viewing.
 
 ## Build a local APK on Windows
 

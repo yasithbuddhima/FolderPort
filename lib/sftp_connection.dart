@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -186,6 +187,75 @@ class SftpConnection {
   }
 
   Future<SftpFileAttrs> stat(String path) => _sftp.stat(path).timeout(_timeout);
+
+  Future<void> upload(
+    String directory,
+    String name,
+    File source,
+    void Function(int sent) onProgress,
+  ) async {
+    if (name.isEmpty || name == '.' || name == '..' ||
+        name.contains('/') || name.contains('\\') || name.contains('\x00')) {
+      throw const SftpFailure('The filename contains characters the server cannot use.');
+    }
+
+    final destination = childPath(directory, name);
+    if (await _exists(destination)) {
+      throw SftpFailure('“$name” already exists in this folder.');
+    }
+
+    final random = Random.secure();
+    final suffix = List.generate(4, (_) => random.nextInt(1 << 30).toRadixString(16)).join('-');
+    final staging = childPath(directory, '.folderport-$suffix.part');
+    final remote = await _sftp.open(
+      staging,
+      mode: SftpFileOpenMode.write | SftpFileOpenMode.create | SftpFileOpenMode.exclusive,
+    ).timeout(_timeout);
+
+    try {
+      try {
+        final input = await source.open();
+        try {
+          var offset = 0;
+          var chunk = await input.read(256 * 1024);
+          while (chunk.isNotEmpty) {
+            await remote.writeBytes(chunk, offset: offset).timeout(_transferTimeout);
+            offset += chunk.length;
+            onProgress(offset);
+            chunk = await input.read(256 * 1024);
+          }
+        } finally {
+          await input.close();
+        }
+      } finally {
+        await remote.close().timeout(_timeout);
+      }
+
+      // SFTP v3 rename rejects an existing destination. Recheck so a collision
+      // that happened during transfer can be reported clearly.
+      if (await _exists(destination)) {
+        throw SftpFailure('“$name” already exists in this folder.');
+      }
+      await _sftp.rename(staging, destination).timeout(_timeout);
+    } catch (_) {
+      try {
+        await _sftp.remove(staging).timeout(_timeout);
+      } catch (_) {
+        // The connection can fail while a temporary upload is being cleaned up.
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _exists(String path) async {
+    try {
+      await _sftp.stat(path, followLink: false).timeout(_timeout);
+      return true;
+    } on SftpStatusError catch (error) {
+      if (error.code == SftpStatusCode.noSuchFile) return false;
+      rethrow;
+    }
+  }
 
   Future<File> download(
     String remotePath,
