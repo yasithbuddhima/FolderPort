@@ -27,6 +27,6 @@ FolderPort requires an existing SFTP server. It connects directly to the server 
 - Upload the [app icon](assets/icon-512.png) and [feature graphic](assets/feature-graphic-1024x500.png).
 - Add actual Android screenshots of the folder browser and server setup using sample data.
 
-## Release notes for 1.1.0
+## Release notes for 1.1.1
 
-Save remote files to a folder on Android and upload selected files to the current server folder. Reopen recently downloaded files without downloading them again when the server copy is unchanged.
+Browse, open, save, and share files from your SFTP server, or upload files to the current server folder. FolderPort uses Android’s file picker to access the local files you select.
